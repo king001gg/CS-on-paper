@@ -37,6 +37,12 @@ export class GameAudio {
     if (this.master) this.master.gain.value = this.muted ? 0 : this.volume
   }
 
+  setVolume(value) {
+    if (!Number.isFinite(value)) return
+    this.volume = Math.max(0, Math.min(1, value))
+    if (this.master) this.master.gain.value = this.muted ? 0 : this.volume
+  }
+
   makeNoise(seconds) {
     const rate = this.ctx.sampleRate
     const len = Math.floor(rate * seconds)
@@ -103,7 +109,10 @@ export class GameAudio {
 
   shoot(id) {
     if (!this.ready) return
-    if (id === 'sniper') {
+    if (id === 'knife') {
+      this.noise({ filter: 'bandpass', freq: 1050, q: 1.2, duration: 0.12, gain: 0.2, attack: 0.004 })
+      this.tone({ type: 'triangle', from: 420, to: 145, duration: 0.16, gain: 0.13 })
+    } else if (id === 'sniper') {
       this.noise({ freq: 780, q: 0.7, duration: 0.34, gain: 0.85, attack: 0.002 })
       this.tone({ type: 'triangle', from: 190, to: 46, duration: 0.3, gain: 0.5 })
       this.noise({ filter: 'highpass', freq: 3200, duration: 0.12, gain: 0.28, delay: 0.02 })
@@ -142,6 +151,40 @@ export class GameAudio {
   enemyAlert() {
     this.tone({ type: 'triangle', from: 700, to: 980, duration: 0.14, gain: 0.16 })
     this.tone({ type: 'triangle', from: 980, to: 1240, duration: 0.12, gain: 0.12, delay: 0.1 })
+  }
+
+  /** 冲刺豆的前摇：低频蓄力 + 脚步声，不靠视觉也能听出要撞了 */
+  enemyCharge() {
+    this.tone({ type: 'sawtooth', from: 110, to: 260, duration: 0.28, gain: 0.14 })
+    this.noise({ filter: 'lowpass', freq: 500, duration: 0.22, gain: 0.18 })
+  }
+
+  enemyMelee() {
+    this.tone({ type: 'square', from: 180, to: 60, duration: 0.18, gain: 0.22 })
+    this.noise({ filter: 'lowpass', freq: 320, duration: 0.16, gain: 0.3 })
+  }
+
+  /** 正面打在纸板盾上的金属/硬纸板声 */
+  shieldBlock() {
+    this.noise({ filter: 'highpass', freq: 2600, duration: 0.07, gain: 0.32 })
+    this.tone({ type: 'triangle', from: 940, to: 520, duration: 0.08, gain: 0.12 })
+  }
+
+  grenadeThrow() {
+    this.noise({ filter: 'highpass', freq: 1900, duration: 0.16, gain: 0.18 })
+    this.tone({ type: 'sine', from: 420, to: 680, duration: 0.14, gain: 0.08 })
+  }
+
+  grenadeBoom() {
+    this.noise({ filter: 'lowpass', freq: 420, duration: 0.42, gain: 0.65 })
+    this.tone({ type: 'sawtooth', from: 150, to: 42, duration: 0.4, gain: 0.32 })
+    this.noise({ filter: 'highpass', freq: 2200, duration: 0.12, gain: 0.22, delay: 0.02 })
+  }
+
+  /** 尺规狙的锁定提示：一段持续近一秒的上升音，给玩家反应时间 */
+  marksmanCharge() {
+    this.tone({ type: 'sine', from: 620, to: 1180, duration: 0.95, gain: 0.1 })
+    this.tone({ type: 'triangle', from: 1240, to: 900, duration: 0.95, gain: 0.05, delay: 0.05 })
   }
 
   enemyDown() {

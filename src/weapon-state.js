@@ -33,10 +33,28 @@ export const WEAPONS = {
     adsFovScale: 0.25,
     adsZoom: 4,
     switchTime: 0.5
+  },
+  knife: {
+    id: 'knife',
+    name: '折锋 · 纸刃',
+    shortName: '折锋',
+    melee: true,
+    auto: true,
+    fireInterval: 0.55,
+    range: 2.2,
+    magSize: 0,
+    bodyDamage: 55,
+    headDamage: 90,
+    reloadTime: 0,
+    spreadHip: 0,
+    spreadAds: 0,
+    adsFovScale: 1,
+    adsZoom: 1,
+    switchTime: 0.28
   }
 }
 
-export const WEAPON_ORDER = ['smg', 'sniper']
+export const WEAPON_ORDER = ['smg', 'sniper', 'knife']
 
 export const MOVE_SPREAD_MULTIPLIER = 1.35
 
@@ -54,17 +72,27 @@ function freshWeapon(id) {
 export function createWeaponState(current = 'smg') {
   return {
     current,
-    weapons: { smg: freshWeapon('smg'), sniper: freshWeapon('sniper') },
+    weapons: Object.fromEntries(WEAPON_ORDER.map((id) => [id, freshWeapon(id)])),
     switchTimer: 0,
     justReloaded: null,
-    emptyClick: false
+    emptyClick: false,
+    // 波间印章的武器修正值。loadout 会把 upgrades.mods 的引用挂在这里，
+    // 缺省 null 时所有函数保持原来的固定数值。
+    mods: null
   }
+}
+
+/** 当前弹匣容量（基础值 × 弹匣扩容印章） */
+export function magSizeOf(state, id = state.current) {
+  const def = WEAPONS[id]
+  if (!def || def.melee) return 0
+  const mult = state && state.mods && state.mods.magMult ? state.mods.magMult : 1
+  return Math.max(1, Math.round(def.magSize * mult))
 }
 
 export function resetWeaponState(state, current = 'smg') {
   state.current = current
-  state.weapons.smg = freshWeapon('smg')
-  state.weapons.sniper = freshWeapon('sniper')
+  for (const id of WEAPON_ORDER) state.weapons[id] = freshWeapon(id)
   state.switchTimer = 0
   state.justReloaded = null
   state.emptyClick = false
@@ -77,6 +105,11 @@ export function currentWeapon(state) {
 
 export function isReloading(state, id = state.current) {
   return state.weapons[id].reloadRemaining > 0
+}
+
+/** 纸刃右键不举镜，也不触发瞄准减速。 */
+export function canAim(state) {
+  return !WEAPONS[state.current].melee && !isReloading(state)
 }
 
 export function reloadProgress(state, id = state.current) {
@@ -98,7 +131,7 @@ export function updateWeaponState(state, dt) {
       if (w.reloadRemaining <= 0) {
         w.reloadRemaining = 0
         w.reloadTotal = 0
-        w.ammo = WEAPONS[id].magSize
+        w.ammo = magSizeOf(state, id)
         state.justReloaded = id
       }
     }
@@ -110,11 +143,13 @@ export function updateWeaponState(state, dt) {
 export function startReload(state, id = state.current, { force = false } = {}) {
   const w = state.weapons[id]
   const def = WEAPONS[id]
+  if (def.melee) return false
   if (w.reloadRemaining > 0) return false           // 重复按 R 不重置进度
-  if (w.ammo >= def.magSize) return false           // 满弹匣不需要换弹
+  if (w.ammo >= magSizeOf(state, id)) return false   // 满弹匣不需要换弹
   if (state.switchTimer > 0 && !force) return false // 切枪动画期间不接受
-  w.reloadTotal = def.reloadTime
-  w.reloadRemaining = def.reloadTime
+  const mult = state.mods && state.mods.reloadMult ? state.mods.reloadMult : 1
+  w.reloadTotal = def.reloadTime * mult
+  w.reloadRemaining = w.reloadTotal
   return true
 }
 
@@ -159,16 +194,17 @@ export function tryFire(state, input = {}) {
   if (!def.auto && !input.pressed) return { fired: false, reason: 'semi' }
   if (def.auto && !input.pressed && !input.held) return { fired: false, reason: 'idle' }
   if (w.cooldown > 0) return { fired: false, reason: 'cooldown' }
-  if (w.ammo <= 0) {
+  if (!def.melee && w.ammo <= 0) {
     state.emptyClick = true
     startReload(state, id, { force: true })
     return { fired: false, reason: 'empty' }
   }
-  w.ammo -= 1
-  w.cooldown = def.fireInterval
+  if (!def.melee) w.ammo -= 1
+  const fireRate = state.mods && state.mods.fireRateMult ? state.mods.fireRateMult : 1
+  w.cooldown = def.fireInterval / fireRate
   w.shotsFired += 1
   // 弹匣打空立即自动换弹
-  if (w.ammo === 0) startReload(state, id, { force: true })
+  if (!def.melee && w.ammo === 0) startReload(state, id, { force: true })
   return { fired: true, weapon: id, ammo: w.ammo }
 }
 
@@ -178,10 +214,16 @@ export function spreadFor(state, { ads = false, moving = false } = {}) {
   return moving ? base * MOVE_SPREAD_MULTIPLIER : base
 }
 
-export function damageFor(id, part) {
+/**
+ * 单发伤害。mods 来自波间印章（upgrades.mods），缺省时保持原数值 ——
+ * 这样旧调用方和全部既有测试都不需要改。
+ */
+export function damageFor(id, part, mods = null) {
   const def = WEAPONS[id]
   if (!def) return 0
-  return part === 'head' ? def.headDamage : def.bodyDamage
+  const base = part === 'head' ? def.headDamage : def.bodyDamage
+  if (part === 'head' && mods && mods.headshotMult) return base * mods.headshotMult
+  return base
 }
 
 /** 4 倍镜的投影放大：scopeFov = 2 * atan(tan(baseFov / 2) / zoom) */

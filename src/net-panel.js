@@ -28,7 +28,7 @@ export function parseStunList(text) {
   return urls.length ? [{ urls }] : []
 }
 
-export function createNetPanel({ onStartDuel, onBack } = {}) {
+export function createNetPanel({ onStartDuel, onBack, onLinked } = {}) {
   const $ = (id) => document.getElementById(id)
   const el = {
     status: $('net-status'),
@@ -105,6 +105,7 @@ export function createNetPanel({ onStartDuel, onBack } = {}) {
           setStep(STEP.LINKED)
           setStatus('已连接。', 'ok')
           updateLinkInfo()
+          if (onLinked) onLinked(t)
           // getStats 不便宜，1 秒一次足够；UI 上延迟只是给人一个「链路还活着」的信号
           if (rttTimer) clearInterval(rttTimer)
           rttTimer = setInterval(async () => { await t.refreshRtt(); updateLinkInfo() }, 1000)
@@ -219,6 +220,7 @@ export function createNetPanel({ onStartDuel, onBack } = {}) {
   function open() {
     dropTransport()
     setBusy(false)
+    if (btn.start) { btn.start.disabled = false; btn.start.textContent = '准备 · 进入决斗' }
     if (el.offerOut) el.offerOut.value = ''
     if (el.answerIn) el.answerIn.value = ''
     if (el.offerIn) el.offerIn.value = ''
@@ -262,6 +264,14 @@ export function createNetPanel({ onStartDuel, onBack } = {}) {
     close,
     get transport() { return transport },
     get isLinked() { return !!transport && transport.state === TRANSPORT_STATE.OPEN },
+    setReady(ready) {
+      if (btn.start) { btn.start.disabled = ready; btn.start.textContent = ready ? '已准备 · 等待对手' : '准备 · 进入决斗' }
+      if (ready) setStatus('你已准备。双方都准备后会同时进入场地。', 'ok')
+    },
+    showDisconnected(reason) {
+      setStatus(reason, 'error')
+      if (btn.start) btn.start.disabled = true
+    },
     /** 面板被拆掉时（例如页面切走了）确保定时器与连接都收干净 */
     dispose() { dropTransport() }
   }

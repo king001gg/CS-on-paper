@@ -6,15 +6,6 @@ import { WEAPONS } from './weapon-state.js'
 
 const INK = new THREE.Color(PALETTE.ink)
 
-/**
- * 冲锋枪开镜时只淡掉「准星」那一小块，枪身其余部分保持实心。
- * 准星导轨正好压在准心线上，淡掉它视野就通了；枪身不动则保留据枪的分量感。
- * 0.5 是「看得见一层半透明准星」而不是「准星没了」—— 再低就只剩个影子。
- */
-const SMG_ADS_SIGHT_OPACITY = 0.5
-/** 描边比准星本体更淡，否则黑色描边会在准心位置框出一个明显的方框 */
-const SMG_ADS_SIGHT_OUTLINE_OPACITY = 0.3
-
 function toon(color, o = {}) {
   return new THREE.MeshToonMaterial({
     color: new THREE.Color(color),
@@ -32,61 +23,10 @@ function inkMat() {
   return outlineMat
 }
 
-/**
- * 收集「准星」部件的材质；枪体材质一概不碰，保持实心。
- * 描边 inkMat() 是跨两把枪共用的单例，必须复制一份归自己，
- * 否则淡化冲锋枪的准星会连狙击枪的描边一起淡掉。
- * 准星本体与描边分两组，因为两者要淡到不同的程度。
- */
-function collectSightMaterials(group) {
-  const body = new Set()
-  const outline = new Set()
-  let outlineClone = null
-  group.traverse((o) => {
-    if (!o.isMesh || !o.material || !o.userData.sight) return
-    if (o.material === outlineMat) {
-      if (!outlineClone) {
-        outlineClone = o.material.clone()
-        outlineClone.userData.isOutline = true
-      }
-      o.material = outlineClone
-      outline.add(o.material)
-    } else {
-      body.add(o.material)
-    }
-  })
-  return { body: [...body], outline: [...outline] }
-}
-
-/**
- * 改写一组材质的不透明度。transparent 只在跨越阈值时翻转，避免每帧触发材质重编译。
- * 刻意保留 depthWrite：只渲染最靠前的表面，枪才是一把轮廓完整的半透明实体；
- * 关掉它会让所有面一起混合，枪身糊成一堆透明板，看不出是把枪。
- */
-function fade(list, alpha) {
-  const ghost = alpha < 0.999
-  for (const m of list) {
-    if (m.transparent !== ghost) {
-      m.transparent = ghost
-      m.needsUpdate = true
-    }
-    m.opacity = alpha
-  }
-}
-
-function applySightOpacity(model, bodyAlpha, outlineAlpha) {
-  const mats = model.userData.sightMats
-  if (!mats) return
-  fade(mats.body, bodyAlpha)
-  fade(mats.outline, outlineAlpha)
-}
-
-/** o.sight：标记为准星部件，开镜时只有这些部件会被淡化（连同它自己的描边） */
 function part(parent, geo, mat, x, y, z, o = {}) {
   const mesh = new THREE.Mesh(geo, mat)
   mesh.position.set(x, y, z)
   if (o.rot) mesh.rotation.set(o.rot[0] || 0, o.rot[1] || 0, o.rot[2] || 0)
-  if (o.sight) mesh.userData.sight = true
   parent.add(mesh)
   if (o.outline !== false) {
     const pad = o.pad ?? 0.012
@@ -96,7 +36,6 @@ function part(parent, geo, mat, x, y, z, o = {}) {
     if (line) {
       line.position.copy(mesh.position)
       line.rotation.copy(mesh.rotation)
-      if (o.sight) line.userData.sight = true
       parent.add(line)
     }
   }
@@ -135,16 +74,53 @@ function arms(parent, holdX, holdY, holdZ, shirtColor) {
   return { right, left, rs }
 }
 
+/** 薄壁开放式红点镜：镜窗真正镂空，不叠加玻璃色块或放大的实心描边。 */
+function smgReflexSight(parent) {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.095, -0.065)
+  shape.lineTo(0.095, -0.065)
+  shape.lineTo(0.095, 0.041)
+  shape.lineTo(0.073, 0.065)
+  shape.lineTo(-0.073, 0.065)
+  shape.lineTo(-0.095, 0.041)
+  shape.closePath()
+  const window = new THREE.Path()
+  window.moveTo(-0.086, -0.055)
+  window.lineTo(-0.086, 0.037)
+  window.lineTo(-0.069, 0.055)
+  window.lineTo(0.069, 0.055)
+  window.lineTo(0.086, 0.037)
+  window.lineTo(0.086, -0.055)
+  window.closePath()
+  shape.holes.push(window)
+
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.024, bevelEnabled: false, steps: 1 })
+  geometry.translate(0, 0, -0.012)
+  const frame = new THREE.Mesh(geometry, toon(PALETTE.dark))
+  frame.name = 'smg-reflex-frame'
+  frame.position.set(0, 0.185, -0.11)
+  const face = new THREE.Mesh(new THREE.ShapeGeometry(shape), toon(PALETTE.cream))
+  face.position.z = 0.0125
+  frame.add(face)
+  frame.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), new THREE.LineBasicMaterial({ color: INK })))
+  parent.add(frame)
+
+  const mount = toon(PALETTE.teal)
+  part(parent, new THREE.BoxGeometry(0.07, 0.012, 0.13), mount, 0, 0.077, -0.11, { pad: 0.002 })
+  part(parent, new THREE.BoxGeometry(0.035, 0.03, 0.045), mount, 0, 0.096, -0.11, { pad: 0.002 })
+  part(parent, new THREE.BoxGeometry(0.115, 0.012, 0.052), mount, 0, 0.115, -0.11, { pad: 0.002 })
+  part(frame, new THREE.BoxGeometry(0.065, 0.003, 0.003), mount, 0, 0.061, 0.015, { outline: false })
+  parent.userData.reflex = frame
+}
+
 export function buildSmgModel() {
   const g = new THREE.Group()
-  const cardboard = toon('#E8D3A9', { map: TEX.cardboardTexture() })
+  const cardboard = toon('#f2e6cf', { map: TEX.cardboardTexture() })
   const teal = toon(PALETTE.teal)
   const orange = toon(PALETTE.uiAccent)
   const yellow = toon(PALETTE.yellow)
   part(g, new THREE.BoxGeometry(0.1, 0.13, 0.4), cardboard, 0, 0, 0, { pad: 0.014 })
-  // 准星导轨用独立材质并标记为 sight：开镜时只淡化它，
-  // 枪管/机匣等其他 teal 部件共用同一个 teal 材质，不能跟着淡
-  part(g, new THREE.BoxGeometry(0.055, 0.045, 0.26), toon(PALETTE.teal), 0, 0.085, -0.03, { pad: 0.012, sight: true })
+  smgReflexSight(g)
   part(g, new THREE.CylinderGeometry(0.033, 0.033, 0.2, 10), teal, 0, 0.012, -0.28, { rot: [Math.PI / 2, 0, 0], pad: 0.012 })
   part(g, new THREE.CylinderGeometry(0.042, 0.042, 0.03, 10), orange, 0, 0.012, -0.37, { rot: [Math.PI / 2, 0, 0], pad: 0.008 })
   part(g, new THREE.BoxGeometry(0.05, 0.18, 0.075), orange, 0, -0.14, -0.02, { rot: [0.16, 0, 0], pad: 0.01 })
@@ -165,7 +141,7 @@ export function buildSmgModel() {
 
 export function buildSniperModel() {
   const g = new THREE.Group()
-  const cardboard = toon('#E8D3A9', { map: TEX.cardboardTexture() })
+  const cardboard = toon('#f2e6cf', { map: TEX.cardboardTexture() })
   const teal = toon(PALETTE.teal)
   const blue = toon(PALETTE.blue)
   const yellow = toon(PALETTE.yellow)
@@ -175,7 +151,7 @@ export function buildSniperModel() {
   // 望远镜式瞄准镜
   part(g, new THREE.CylinderGeometry(0.055, 0.055, 0.26, 12), blue, 0, 0.115, -0.06, { rot: [Math.PI / 2, 0, 0], pad: 0.012 })
   part(g, new THREE.CylinderGeometry(0.06, 0.06, 0.03, 12), PALETTE.dark ? toon(PALETTE.dark) : teal, 0, 0.115, -0.18, { rot: [Math.PI / 2, 0, 0], pad: 0.008 })
-  part(g, new THREE.CylinderGeometry(0.045, 0.045, 0.02, 12), toon('#2E4A50'), 0, 0.115, -0.195, { rot: [Math.PI / 2, 0, 0], outline: false })
+  part(g, new THREE.CylinderGeometry(0.045, 0.045, 0.02, 12), toon('#2a2050'), 0, 0.115, -0.195, { rot: [Math.PI / 2, 0, 0], outline: false })
   part(g, new THREE.BoxGeometry(0.02, 0.06, 0.05), cardboard, 0, 0.06, -0.02, { outline: false })
   part(g, new THREE.BoxGeometry(0.02, 0.06, 0.05), cardboard, 0, 0.06, -0.14, { outline: false })
   part(g, new THREE.BoxGeometry(0.045, 0.14, 0.06), toon(PALETTE.uiAccent), 0, -0.1, 0.06, { rot: [0.12, 0, 0], pad: 0.01 })
@@ -197,18 +173,57 @@ export function buildSniperModel() {
   return g
 }
 
+/** 折锋 · 纸刃：奶油色折纸刃面、青绿锋线与橙色纸带握柄。 */
+export function buildPaperBladeModel() {
+  const g = new THREE.Group()
+  const bladeShape = new THREE.Shape()
+  bladeShape.moveTo(-0.024, 0.16)
+  bladeShape.lineTo(-0.122, 0.31)
+  bladeShape.lineTo(-0.102, 0.62)
+  bladeShape.lineTo(0.118, 0.48)
+  bladeShape.lineTo(0.066, 0.29)
+  bladeShape.lineTo(0.052, 0.14)
+  bladeShape.closePath()
+  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.035, bevelEnabled: false, steps: 1 })
+  bladeGeo.translate(0, 0, -0.018)
+  const blade = new THREE.Mesh(bladeGeo, toon('#f3e6d0', { map: TEX.cardboardTexture() }))
+  blade.name = 'paper-blade'
+  g.add(blade)
+  const edgeShape = new THREE.Shape()
+  edgeShape.moveTo(-0.122, 0.31)
+  edgeShape.lineTo(-0.102, 0.62)
+  edgeShape.lineTo(-0.068, 0.59)
+  edgeShape.lineTo(-0.056, 0.36)
+  edgeShape.closePath()
+  const edge = new THREE.Mesh(new THREE.ShapeGeometry(edgeShape), toon(PALETTE.teal))
+  edge.position.z = 0.0185
+  g.add(edge)
+  const ink = new THREE.LineSegments(new THREE.EdgesGeometry(bladeGeo), new THREE.LineBasicMaterial({ color: INK }))
+  g.add(ink)
+
+  part(g, new THREE.BoxGeometry(0.075, 0.155, 0.07), toon(PALETTE.uiAccent), 0.045, 0.035, 0, { rot: [0.08, 0, -0.14], pad: 0.008 })
+  part(g, new THREE.BoxGeometry(0.12, 0.035, 0.076), toon(PALETTE.yellow), 0.032, 0.12, 0, { rot: [0, 0, -0.1], pad: 0.006 })
+  part(g, new THREE.BoxGeometry(0.072, 0.03, 0.076), toon(PALETTE.teal), 0.04, -0.015, 0, { pad: 0.006 })
+  const grip = part(g, new THREE.BoxGeometry(0.057, 0.16, 0.064), toon(PALETTE.dark), 0.053, -0.105, 0, { rot: [0, 0, -0.12], pad: 0.007 })
+  tapeStrip(g, 0.061, 0.022, 0.053, -0.085, 0.034, PALETTE.yellow)
+  part(g, new THREE.BoxGeometry(0.064, 0.1, 0.072), toon(PALETTE.skin), 0.045, -0.16, 0.018, { rot: [0.1, 0, -0.12], outline: false })
+  g.userData.grip = grip
+  return g
+}
+
 /** 第一人称武器视图：独立场景 + 独立相机，避免枪身插进墙面 */
 export class WeaponView {
   constructor() {
     this.scene = new THREE.Scene()
     this.camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.01, 12)
     this.scene.add(this.camera)
-    const hemi = new THREE.HemisphereLight(new THREE.Color(PALETTE.warmWhite), new THREE.Color(PALETTE.dark), 2.1)
+    // 枪的独立打光也换成黄昏：暖主光 + 冷蓝补光，暗部偏紫不偏灰
+    const hemi = new THREE.HemisphereLight(new THREE.Color('#bcd0ff'), new THREE.Color(PALETTE.dark), 2.2)
     this.scene.add(hemi)
-    const dir = new THREE.DirectionalLight(new THREE.Color('#FFF5DB'), 2.0)
+    const dir = new THREE.DirectionalLight(new THREE.Color(PALETTE.sun), 2.15)
     dir.position.set(-0.6, 1.2, 0.9)
     this.scene.add(dir)
-    const fill = new THREE.DirectionalLight(new THREE.Color(PALETTE.blue), 0.7)
+    const fill = new THREE.DirectionalLight(new THREE.Color(PALETTE.blue), 1.15)
     fill.position.set(0.9, -0.4, -0.8)
     this.scene.add(fill)
     this.scene.fog = null
@@ -219,11 +234,11 @@ export class WeaponView {
     this.camera.add(this.root)
     this.models = {
       smg: buildSmgModel(),
-      sniper: buildSniperModel()
+      sniper: buildSniperModel(),
+      knife: buildPaperBladeModel()
     }
     for (const key of Object.keys(this.models)) {
       const m = this.models[key]
-      m.userData.sightMats = collectSightMaterials(m)
       m.visible = false
       this.root.add(m)
     }
@@ -238,6 +253,7 @@ export class WeaponView {
     this.boltT = 0
     this.reloadT = 0
     this.muzzleTimer = 0
+    this.slashTimer = 0
     this.hidden = false
     this.baseFov = 75
 
@@ -252,12 +268,15 @@ export class WeaponView {
   setWeapon(id, instant = false) {
     this.current = id
     for (const key of Object.keys(this.models)) this.models[key].visible = key === id
-    if (!instant) this.switchT = WEAPONS[id].switchTime
+    this.switchT = instant ? 0 : WEAPONS[id].switchTime
     this.recoil = 0
     this.recoilVel = 0
     this.boltT = 0
     this.reloadT = 0
+    this.slashTimer = 0
     this.updateCameraFov(this.baseFov, 0)
+    this.flash.visible = false
+    this.muzzleTimer = 0
   }
 
   updateCameraFov(baseFov, adsT) {
@@ -268,13 +287,17 @@ export class WeaponView {
   }
 
   fire(id) {
+    if (id === 'knife') {
+      this.slashTimer = 0.4
+      return
+    }
     this.recoilVel += id === 'sniper' ? 5.6 : 3.4
     this.muzzleTimer = 0.055
     const model = this.models[id]
     if (model) {
       const m = model.userData.muzzle
       this.flash.position.copy(m).applyEuler(model.rotation).add(model.position)
-      this.flash.scale.setScalar(id === 'sniper' ? 0.45 : 0.3)
+      this.flash.scale.setScalar(id === 'sniper' ? 0.45 : 0.3 * (1 - this.adsT * 0.65))
       this.flash.material.rotation = Math.random() * Math.PI
       this.flash.visible = true
     }
@@ -301,6 +324,7 @@ export class WeaponView {
     if (this.recoil < 0) this.recoil = 0
 
     if (this.boltT > 0) this.boltT = Math.max(0, this.boltT - dt)
+    if (this.slashTimer > 0) this.slashTimer = Math.max(0, this.slashTimer - dt)
     if (this.muzzleTimer > 0) {
       this.muzzleTimer -= dt
       if (this.muzzleTimer <= 0) this.flash.visible = false
@@ -311,11 +335,14 @@ export class WeaponView {
       this.reloadT += (0 - this.reloadT) * Math.min(1, dt * 8)
     }
 
+    const t = this.adsT
+    const smgAim = this.current === 'smg' ? t : 0
+    const motionScale = 1 - smgAim * 0.85
     const moving = params.moving ? 1 : 0
     const speedFactor = params.bobSpeed ?? 1
     this.bobPhase += dt * (6.5 + speedFactor * 4) * moving
-    const bobX = Math.sin(this.bobPhase) * 0.012 * moving * speedFactor
-    const bobY = Math.abs(Math.cos(this.bobPhase)) * 0.01 * moving * speedFactor
+    const bobX = Math.sin(this.bobPhase) * 0.012 * moving * speedFactor * motionScale
+    const bobY = Math.abs(Math.cos(this.bobPhase)) * 0.01 * moving * speedFactor * motionScale
 
     this.swayX += (0 - this.swayX) * Math.min(1, dt * 5)
     this.swayY += (0 - this.swayY) * Math.min(1, dt * 5)
@@ -324,35 +351,37 @@ export class WeaponView {
     const hipY = this.current === 'smg' ? -0.17 : -0.17
     const hipZ = this.current === 'smg' ? -0.38 : -0.5
     const adsX = 0.0
-    const adsY = -0.075
-    const adsZ = -0.4
-    const t = this.adsT
+    // 抬高的镜窗与视线对齐；枪托后移，避免贴近相机产生巨大的实心遮挡。
+    const adsY = this.current === 'smg' ? -0.185 : -0.075
+    const adsZ = this.current === 'smg' ? -0.58 : -0.4
     const switchDrop = this.switchT > 0 ? Math.sin((1 - this.switchT / def.switchTime) * Math.PI) : 0
     const reloadDip = Math.sin(this.reloadT * Math.PI) * 1.0
     const interact = Math.max(switchDrop, reloadDip)
 
-    const px = (hipX + (adsX - hipX) * t) + bobX + this.swayX
-    const py = (hipY + (adsY - hipY) * t) + bobY - interact * 0.16 + this.recoil * 0.012 + this.swayY
+    const px = (hipX + (adsX - hipX) * t) + bobX + this.swayX * motionScale
+    const py = (hipY + (adsY - hipY) * t) + bobY - interact * 0.16 + this.recoil * 0.012 * motionScale + this.swayY * motionScale
     const pz = (hipZ + (adsZ - hipZ) * t) + this.recoil * 0.045
+
+    if (this.current === 'knife') {
+      const slash = this.slashTimer > 0 ? Math.sin((1 - this.slashTimer / 0.4) * Math.PI) : 0
+      model.scale.setScalar(0.78)
+      model.position.set(0.24 + bobX - slash * 0.3, -0.36 + bobY + slash * 0.1 - interact * 0.16, -0.72 - slash * 0.1)
+      model.rotation.set(-0.15 + slash * 0.3, -0.12, -0.35 + slash * 2)
+      model.visible = !this.hidden
+      this.updateCameraFov(this.baseFov, 0)
+      return
+    }
 
     model.position.set(px, py, pz)
     model.rotation.set(
-      -this.recoil * 0.14 + interact * 0.9 + bobY * 0.6,
-      -0.06 * (1 - t) + this.swayX * 2.2 + interact * 0.35,
-      0.03 + interact * 0.55 + bobX * 1.4
+      -this.recoil * 0.14 * (1 - smgAim * 0.55) + interact * 0.9 + bobY * 0.6,
+      -0.06 * (1 - t) + this.swayX * 2.2 * motionScale + interact * 0.35,
+      0.03 * (1 - smgAim) + interact * 0.55 + bobX * 1.4
     )
     if (model.userData.bolt) {
       const k = this.boltT > 0 ? Math.sin((1 - this.boltT / 0.42) * Math.PI) : 0
       model.userData.bolt.position.z = -k * 0.075
       model.userData.bolt.rotation.z = k * 0.5
-    }
-    // 冲锋枪开镜时只淡掉准星那一小块，枪身保持实心
-    if (this.current === 'smg') {
-      applySightOpacity(
-        model,
-        1 + (SMG_ADS_SIGHT_OPACITY - 1) * t,
-        1 + (SMG_ADS_SIGHT_OUTLINE_OPACITY - 1) * t
-      )
     }
     model.visible = !this.hidden
     this.updateCameraFov(this.baseFov, this.adsT)

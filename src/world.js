@@ -170,14 +170,15 @@ export function buildLevel() {
   win(-19.94, 1.9, 16, Math.PI / 2, 1.1, 1.4, 2)
 
   const sign = (text, x, y, z, rotY, o = {}) => decorations.push({ type: 'sign', text, x, y, z, rotY, size: o.size || 1.6, bg: o.bg, color: o.color, rotate: o.rotate || 0 })
-  sign('RANGE 01', 6.5, 3.1, 24.94, Math.PI, { size: 2.4, bg: PALETTE.warmWhite, color: PALETTE.ink })
-  sign('INKYARD', -6.9, 4.95, -1.0, Math.PI / 2, { size: 1.5, bg: PALETTE.warmWhite, color: PALETTE.teal })
-  sign('SUPPLY', -19.9, 2.9, 16, Math.PI / 2, { size: 1.3, bg: PALETTE.yellow, color: PALETTE.ink })
-  sign('HIGH GROUND', 9.94, 1.5, -1.5, -Math.PI / 2, { size: 3.4, bg: PALETTE.warmWhite, color: PALETTE.uiAccent })
-  sign('A', -22.94, 2.2, 6, Math.PI / 2, { size: 1.1, bg: PALETTE.yellow, color: PALETTE.ink, rotate: -0.08 })
-  sign('B', 22.94, 2.2, 6, -Math.PI / 2, { size: 1.1, bg: PALETTE.blue, color: PALETTE.ink, rotate: 0.07 })
-  sign('日光街区', -4.5, 5.4, -17.9, 0, { size: 3.0, bg: PALETTE.cream, color: PALETTE.uiAccent })
-  sign('RAMP →', 10.6, 1.2, 7.4, -Math.PI / 2, { size: 1.2, bg: PALETTE.warmWhite, color: PALETTE.ink, rotate: -0.05 })
+  // 招牌统一成「深墨玻璃板 + 荧光字」，像贴在夜街上的贴纸
+  sign('RANGE 01', 6.5, 3.1, 24.94, Math.PI, { size: 2.4, bg: PALETTE.uiPanel, color: PALETTE.uiAccent })
+  sign('INKYARD', -6.9, 4.95, -1.0, Math.PI / 2, { size: 1.5, bg: PALETTE.uiPanelDeep, color: PALETTE.aqua })
+  sign('SUPPLY', -19.9, 2.9, 16, Math.PI / 2, { size: 1.3, bg: PALETTE.uiAccent, color: PALETTE.uiText })
+  sign('HIGH GROUND', 9.94, 1.5, -1.5, -Math.PI / 2, { size: 3.4, bg: PALETTE.uiPanel, color: PALETTE.uiAccent })
+  sign('A', -22.94, 2.2, 6, Math.PI / 2, { size: 1.1, bg: PALETTE.pink, color: PALETTE.uiText, rotate: -0.08 })
+  sign('B', 22.94, 2.2, 6, -Math.PI / 2, { size: 1.1, bg: PALETTE.uiBlue, color: PALETTE.warmWhite, rotate: 0.07 })
+  sign('日光街区', -4.5, 5.4, -17.9, 0, { size: 3.0, bg: PALETTE.uiPanelDeep, color: PALETTE.warmWhite })
+  sign('RAMP →', 10.6, 1.2, 7.4, -Math.PI / 2, { size: 1.2, bg: PALETTE.uiPanel, color: PALETTE.aqua, rotate: -0.05 })
   sign('pew pew!', -3.4, 2.55, 14.9, 0, { size: 1.0 })
 
   // 涂鸦
@@ -200,7 +201,8 @@ export function buildLevel() {
     const w = rand(rng, 6, 14)
     const h = rand(rng, 7, 19)
     const d = rand(rng, 6, 14)
-    decorations.push({ type: 'distant', x, z, w, h, d, color: [PALETTE.cream, PALETTE.orange, PALETTE.teal, PALETTE.blue, PALETTE.sand][Math.floor(rng() * 5) % 5] })
+    // 远景只留低饱和的紫灰剪影，偶尔一栋暖色，靠逆光勾边
+    decorations.push({ type: 'distant', x, z, w, h, d, color: ['#3a3157', '#4a3b62', '#2f2947', '#6b4a52', '#463a66'][Math.floor(rng() * 5) % 5] })
   }
 
   const solids = parts.filter((p) => p.solid).map((p, i) => ({
@@ -703,19 +705,20 @@ export function createWorld(scene) {
   }
 
   const materials = {
-    wallSand: toon(TEX.wallTexture('cream'), { color: 0xe4d3ac }),
+    // 色调整体压进黄昏：外墙偏紫、屋顶偏灰蓝，让橙/青的招牌和飞溅跳出来
+    wallSand: toon(TEX.wallTexture('cream'), { color: 0xc9b8dd }),
     wallCream: toon(TEX.wallTexture('cream')),
-    wallTeal: toon(TEX.wallTexture('teal')),
-    wallOrange: toon(TEX.wallTexture('orange')),
+    wallTeal: toon(TEX.wallTexture('teal'), { color: 0x9fe8dc }),
+    wallOrange: toon(TEX.wallTexture('orange'), { color: 0xffc09e }),
     crate: toon(TEX.crateTexture()),
     barrel: toon(TEX.barrelTexture()),
-    concrete: toon(TEX.concreteTexture(), { color: 0xdfe9ea }),
+    concrete: toon(TEX.concreteTexture(), { color: 0xbfb3d6 }),
     hazard: toon(TEX.hazardTexture()),
-    cactus: toon(TEX.wallTexture('teal'), { color: 0x6f9e6a }),
-    wood: toon(TEX.cardboardTexture(), { color: 0xc9a877 }),
+    cactus: toon(TEX.wallTexture('teal'), { color: 0x7fd8b4 }),
+    wood: toon(TEX.cardboardTexture(), { color: 0xd8b988 }),
     outline: new THREE.MeshBasicMaterial({ color: new THREE.Color(PALETTE.ink), side: THREE.BackSide }),
-    sketchLine: new THREE.LineBasicMaterial({ color: new THREE.Color(PALETTE.ink), transparent: true, opacity: 0.6 }),
-    sketchEcho: new THREE.LineBasicMaterial({ color: new THREE.Color(PALETTE.ink), transparent: true, opacity: 0.3 })
+    sketchLine: new THREE.LineBasicMaterial({ color: new THREE.Color(PALETTE.ink), transparent: true, opacity: 0.55 }),
+    sketchEcho: new THREE.LineBasicMaterial({ color: new THREE.Color(PALETTE.ink), transparent: true, opacity: 0.26 })
   }
 
   const group = new THREE.Group()
@@ -851,6 +854,65 @@ export function createWorld(scene) {
       const mesh = new THREE.Mesh(g, new THREE.MeshToonMaterial({ color: new THREE.Color(d.color), gradientMap: TEX.toonGradientMap() }))
       decor.add(mesh)
     }
+  }
+
+  // ---- 墨迹装饰：墙上的飞溅 + 地面的湿墨与水洼 ----
+  // 纯视觉，不进入 solids / nav。坐标全部固定，保证每次加载画面一致。
+  const splat = (color, seed) => TEX.inkSplatTexture(color, seed)
+
+  const wallSplats = [
+    [PALETTE.uiAccent, 1, 11.5, 1.9, 24.92, Math.PI, 2.2],
+    [PALETTE.aqua, 2, -16.0, 1.2, 24.92, Math.PI, 1.6],
+    [PALETTE.pink, 3, 13.0, 2.4, -24.92, 0, 1.8],
+    [PALETTE.blue, 4, -22.96, 1.6, -14.0, Math.PI / 2, 2.0],
+    [PALETTE.uiAccent, 5, 22.96, 2.0, 16.0, -Math.PI / 2, 2.4],
+    [PALETTE.yellow, 6, -6.97, 2.5, -3.4, Math.PI / 2, 1.4]
+  ]
+  for (const [color, seed, x, y, z, rotY, size] of wallSplats) {
+    addDecal(splat(color, seed), x, y, z, rotY, size, size, { depthWrite: false, opacity: 0.92 })
+  }
+
+  const groundSplats = [
+    [PALETTE.uiAccent, 11, 1.8, 5.2, 4.6, 0.4],
+    [PALETTE.aqua, 12, -9.5, 5.8, 3.8, -0.7],
+    [PALETTE.blue, 13, 8.8, 3.6, 3.4, 1.1],
+    [PALETTE.pink, 14, -14.5, 12.5, 4.2, 0.2],
+    [PALETTE.yellow, 15, 17.0, 13.5, 3.8, -0.4],
+    [PALETTE.uiAccent, 16, -9.5, -12.5, 4.4, 0.9],
+    [PALETTE.aqua, 17, 3.2, -18.4, 3.6, -1.2],
+    [PALETTE.blue, 18, 11.5, -19.5, 3.0, 0.6],
+    [PALETTE.uiAccent, 19, -18.0, 19.5, 3.4, -0.3],
+    [PALETTE.pink, 20, 19.0, 3.5, 3.2, 1.4]
+  ]
+  let groundIndex = 0
+  for (const [color, seed, x, z, size, rot] of groundSplats) {
+    const g = new THREE.PlaneGeometry(size, size)
+    g.rotateX(-Math.PI / 2)
+    g.rotateY(rot)
+    g.translate(x, 0.028 + groundIndex * 0.0001, z)
+    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+      map: splat(color, seed), transparent: true, opacity: 0.9, depthWrite: false, color: 0xffffff, fog: true
+    }))
+    decor.add(mesh)
+    groundIndex++
+  }
+
+  const puddles = [
+    [-3.5, 5.5, 4.8], [7.2, 5.8, 3.6], [14.5, 11.0, 4.2], [-12.0, -5.5, 4.0],
+    [0.0, -11.0, 4.6], [17.5, -18.0, 3.8], [-16.5, -2.0, 3.2], [19.3, 18.5, 3.4]
+  ]
+  const puddleTex = TEX.puddleTexture()
+  let puddleIndex = 0
+  for (const [x, z, size] of puddles) {
+    const g = new THREE.PlaneGeometry(size, size * 0.82)
+    g.rotateX(-Math.PI / 2)
+    g.rotateY((puddleIndex * 1.7) % Math.PI)
+    g.translate(x, 0.022 + puddleIndex * 0.0001, z)
+    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+      map: puddleTex, transparent: true, opacity: 0.85, depthWrite: false, fog: true
+    }))
+    decor.add(mesh)
+    puddleIndex++
   }
 
   // ---- 天空 ----

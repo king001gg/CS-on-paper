@@ -4,6 +4,7 @@
 // 但这里测的插值与收角逻辑与模型无关，而第 3 期的远端同步正建立在它上面。
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as THREE from 'three'
 import { PlayerAvatar } from './player-rig.js'
 
 function makeScene() {
@@ -126,4 +127,48 @@ test('构造时把模型加进场景，dispose 时移除', () => {
   a.dispose()
   assert.equal(scene.added.length, 1)
   assert.equal(scene.removed.length, 1)
+})
+
+test('远端化身按权威武器切换纸刃和原枪，挥砍后自动回到持刀姿势', () => {
+  const { a } = makeAvatar()
+  // 只替代依赖画布的几何/贴图，仍运行真实的化身同步与豆子角色动画。
+  a.model = {
+    group: new THREE.Group(), headGroup: new THREE.Group(),
+    legs: [{ group: new THREE.Group() }, { group: new THREE.Group() }],
+    arms: [{ group: new THREE.Group() }, { group: new THREE.Group() }],
+    bubble: { visible: false }, gun: { visible: true }
+  }
+  a.weapon = new THREE.Group()
+  a.applyState({ x: 2, z: -3, weapon: 'knife' }, 0)
+  a.update(0)
+  assert.equal(a.weaponId, 'knife')
+  assert.equal(a.weapon.visible, true)
+  assert.equal(a.model.gun.visible, false)
+  assert.equal(a.weapon.rotation.z, 0.45)
+  assert.equal(a.swing(), a)
+  a.update(0.2)
+  assert.equal(a.swingTimer, 0.2)
+  assert.ok(a.weapon.rotation.z < 0.45)
+  assert.ok(a.weapon.rotation.x > 0)
+  a.update(0.201)
+  assert.equal(a.swingTimer, 0)
+  assert.equal(a.weapon.rotation.z, 0.45)
+  assert.equal(a.weapon.rotation.x, 0)
+  a.applyState({ x: 2, z: -3, weapon: 'sniper' }, 0)
+  a.update(0)
+  assert.equal(a.weapon.visible, false)
+  assert.equal(a.model.gun.visible, true)
+})
+
+test('headless 远端化身也能接收持刀与挥砍状态，dispose 回收纸刃引用', () => {
+  const { a } = makeAvatar()
+  a.applyState({ x: 1, z: -2, weapon: 'knife' }, 0)
+  a.swing()
+  a.update(0.1)
+  assert.equal(a.weaponId, 'knife')
+  assert.ok(a.swingTimer > 0 && a.swingTimer < 0.4)
+  a.update(0.4)
+  assert.equal(a.swingTimer, 0)
+  a.dispose()
+  assert.equal(a.weapon, null)
 })

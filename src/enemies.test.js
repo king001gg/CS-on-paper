@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Enemy, EnemyManager, ENEMY_CONFIG, hitChanceAt } from './enemies.js'
+import { Enemy, EnemyManager, ENEMY_CONFIG, ENEMY_TYPES, hitChanceAt } from './enemies.js'
 import { buildLevel, buildNavGraph, ENEMY_SPAWNS, PLAYER_SPAWN } from './world.js'
 import { hasLineOfSight } from './combat.js'
 import * as THREE from 'three'
@@ -36,6 +36,69 @@ test('命中率随距离在 23%–53% 之间变化', () => {
   assert.ok(Math.abs(hitChanceAt(24) - 0.23) < 1e-9)
   assert.ok(hitChanceAt(10) < 0.53 && hitChanceAt(10) > 0.23)
   assert.ok(hitChanceAt(100) >= 0.23 - 1e-9)
+})
+
+test('三种原型的生命/伤害/距离参数各自独立', () => {
+  const grunt = spawnEnemy(0, 0, 0)
+  const rusher = new Enemy(world, 1, { x: 0, z: 0 }, { headless: true, type: 'rusher' })
+  const marksman = new Enemy(world, 2, { x: 0, z: 0 }, { headless: true, type: 'marksman' })
+
+  assert.equal(grunt.type, 'grunt')
+  assert.equal(rusher.type, 'rusher')
+  assert.equal(marksman.type, 'marksman')
+  assert.equal(grunt.health, ENEMY_TYPES.grunt.maxHealth)
+  assert.equal(rusher.health, 45)
+  assert.equal(marksman.health, 60)
+  assert.equal(rusher.cfg.damage, 20)
+  assert.equal(marksman.cfg.damage, 25)
+  assert.ok(marksman.cfg.attackRange > rusher.cfg.attackRange)
+})
+
+test('盾卫正面挡身体，爆头/绕后/破甲可以造成伤害', () => {
+  const e = new Enemy(world, 10, { x: 0, z: 0 }, { headless: true, type: 'shield' })
+  e.yaw = 0 // 朝向 -z
+  const front = { source: { x: 0, z: -5 } }
+  const blocked = e.takeDamage(40, 'body', front)
+  assert.equal(blocked.blocked, true)
+  assert.equal(blocked.damage, 0)
+  assert.equal(e.health, 120)
+
+  const head = e.takeDamage(40, 'head', front)
+  assert.equal(head.blocked, undefined)
+  assert.equal(e.health, 80)
+
+  const back = e.takeDamage(20, 'body', { source: { x: 0, z: 5 } })
+  assert.equal(back.damage, 20)
+  assert.equal(e.health, 60)
+
+  const pierced = e.takeDamage(20, 'body', { source: { x: 0, z: -5 }, pierce: 0.5 })
+  assert.equal(pierced.damage, 10)
+  assert.equal(e.health, 50)
+})
+
+test('Boss、墨滴与小墨滴的基础数值与命中档案', () => {
+  const boss = new Enemy(world, 11, { x: 0, z: 0 }, { headless: true, type: 'boss', hitProfile: 'boss' })
+  const splitter = new Enemy(world, 12, { x: 0, z: 0 }, { headless: true, type: 'splitter' })
+  const mini = new Enemy(world, 13, { x: 0, z: 0 }, { headless: true, type: 'splitter_mini', hitProfile: 'mini' })
+  assert.equal(boss.health, 900)
+  assert.equal(boss.cfg.name, '墨水瓶大王')
+  assert.equal(boss.hitProfile, 'boss')
+  assert.equal(splitter.health, 50)
+  assert.equal(mini.health, 20)
+  assert.equal(mini.hitProfile, 'mini')
+})
+
+test('墨迹减速会取更强/更长的一次，并在计时结束后复位', () => {
+  const e = new Enemy(world, 3, { x: 0, z: 0 }, { headless: true, type: 'rusher' })
+  e.applySlow(0.75, 1.5)
+  e.applySlow(0.9, 0.5) // 更弱的减速不覆盖更强的那次，但时间取更长
+  assert.equal(e.slowFactor, 0.75)
+  assert.equal(e.slowTimer, 1.5)
+  e.update(0.5, makeCtx(makePlayer(0, 0), { canFight: false }))
+  assert.equal(e.slowTimer, 1.0)
+  e.update(1.0, makeCtx(makePlayer(0, 0), { canFight: false }))
+  assert.equal(e.slowFactor, 1)
+  assert.equal(e.slowTimer, 0)
 })
 
 test('墙后的玩家不会被发现，也不会被射中', () => {

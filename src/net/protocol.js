@@ -12,7 +12,7 @@
 
 export const PROTOCOL_VERSION = 1
 
-/** 报文类型。INPUT/SNAPSHOT/SHOT/HIT/ROUND 留给第 3 期，现在只有握手与心跳在用 */
+/** 传输、权威输入/快照、射击确认与回合生命周期共用的报文类型。 */
 export const MSG = {
   HELLO: 'hello',
   PING: 'ping',
@@ -31,7 +31,7 @@ const TYPES = new Set(Object.values(MSG))
  * 单条报文的字节上限。
  * DataChannel 默认允许 256 KB，但那种尺寸的包对我们这种 demo 只可能是恶意或故障 ——
  * 与其 JSON.parse 一个几十兆的字符串把页面卡死，不如在门口就拒掉。
- * 第 3 期最大的包是快照（约 180 B），64 KB 有三个数量级的余量。
+ * 双人快照只有数 KB；64 KB 为扩展留出余量，同时挡住异常大包。
  */
 export const MAX_MESSAGE_BYTES = 64 * 1024
 

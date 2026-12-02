@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   WEAPONS, createWeaponState, updateWeaponState, tryFire, startReload, switchWeapon,
-  spreadFor, damageFor, scopeFov, adsFov, adsSensitivityScale, reloadProgress, isReloading, resetWeaponState
+  spreadFor, damageFor, scopeFov, adsFov, adsSensitivityScale, reloadProgress, isReloading, resetWeaponState,
+  magSizeOf, canAim, WEAPON_ORDER, cycleWeapon
 } from './weapon-state.js'
 
 const hold = { pressed: false, held: true }
@@ -121,6 +122,41 @@ test('散布与伤害数值符合规格', () => {
   assert.equal(damageFor('smg', 'head'), 40)
   assert.equal(damageFor('sniper', 'body'), 100)
   assert.equal(damageFor('sniper', 'head'), 200)
+
+  // 红笔批注只放大爆头，不动身体伤害
+  const redpen = { headshotMult: 1.5 }
+  assert.equal(damageFor('smg', 'head', redpen), 60)
+  assert.equal(damageFor('smg', 'body', redpen), 20)
+  assert.equal(damageFor('sniper', 'head', redpen), 300)
+  assert.equal(damageFor('sniper', 'body', redpen), 100)
+})
+
+test('弹匣扩容提高容量，快拆缩短换弹，装填后按新容量补满', () => {
+  const s = createWeaponState('smg')
+  s.mods = { magMult: 1.5, reloadMult: 0.7 }
+  assert.equal(magSizeOf(s, 'smg'), 45)
+  assert.equal(magSizeOf(s, 'sniper'), 8)
+  s.weapons.smg.ammo = 0
+  assert.equal(startReload(s, 'smg'), true)
+  assert.ok(Math.abs(s.weapons.smg.reloadTotal - 1.05) < 1e-9)
+  updateWeaponState(s, 1.05)
+  assert.equal(s.weapons.smg.ammo, 45)
+})
+
+test('连发印章把射击间隔缩短到 0.1 / 1.15', () => {
+  const s = createWeaponState('smg')
+  s.mods = { fireRateMult: 1.15 }
+  assert.equal(tryFire(s, press).fired, true)
+  assert.ok(Math.abs(s.weapons.smg.cooldown - 0.1 / 1.15) < 1e-9)
+})
+
+test('没有印章修正值时容量与换弹保持原值', () => {
+  const s = createWeaponState()
+  assert.equal(magSizeOf(s, 'smg'), 30)
+  assert.equal(magSizeOf(s, 'sniper'), 5)
+  s.weapons.smg.ammo = 0
+  startReload(s, 'smg')
+  assert.equal(s.weapons.smg.reloadTotal, 1.5)
 })
 
 test('4 倍镜按投影放大公式计算', () => {
@@ -162,4 +198,104 @@ test('重开恢复两个满弹匣', () => {
   assert.equal(s.weapons.sniper.ammo, 5)
   assert.equal(isReloading(s, 'smg'), false)
   assert.equal(s.current, 'smg')
+})
+
+test('纸刃在三件随身武器的轮换中，正反切换均可到达', () => {
+  const s = createWeaponState()
+  assert.deepEqual(WEAPON_ORDER, ['smg', 'sniper', 'knife'])
+  assert.deepEqual(Object.keys(s.weapons), WEAPON_ORDER)
+  for (const id of ['sniper', 'knife', 'smg']) {
+    assert.equal(cycleWeapon(s), true)
+    assert.equal(s.current, id)
+    updateWeaponState(s, WEAPONS[id].switchTime)
+  }
+  assert.equal(cycleWeapon(s, -1), true)
+  assert.equal(s.current, 'knife')
+})
+
+test('纸刃无限使用，无弹匣、手动换弹、自动换弹或空仓反馈', () => {
+  const s = createWeaponState('knife')
+  s.mods = { magMult: 2, reloadMult: 0.5 }
+  assert.equal(magSizeOf(s), 0)
+  for (let i = 0; i < 100; i++) {
+    assert.equal(startReload(s), false)
+    assert.equal(startReload(s, 'knife', { force: true }), false)
+    assert.deepEqual(tryFire(s, hold), { fired: true, weapon: 'knife', ammo: 0 })
+    assert.equal(s.weapons.knife.ammo, 0)
+    assert.equal(isReloading(s), false)
+    assert.equal(reloadProgress(s), 0)
+    assert.equal(s.emptyClick, false)
+    updateWeaponState(s, WEAPONS.knife.fireInterval)
+    assert.equal(s.justReloaded, null)
+  }
+  assert.equal(s.weapons.knife.shotsFired, 100)
+  assert.equal(s.weapons.smg.ammo, 30)
+  assert.equal(s.weapons.sniper.ammo, 5)
+})
+
+test('纸刃按住每 0.55 秒挥砍，重复按下不能绕过冷却', () => {
+  const s = createWeaponState('knife')
+  assert.equal(tryFire(s, none).reason, 'idle')
+  assert.equal(tryFire(s, hold).fired, true)
+  assert.equal(s.weapons.knife.cooldown, 0.55)
+  for (let i = 0; i < 54; i++) {
+    updateWeaponState(s, 0.01)
+    assert.equal(tryFire(s, press).reason, 'cooldown')
+  }
+  updateWeaponState(s, 0.011)
+  assert.equal(tryFire(s, hold).fired, true)
+  assert.equal(s.weapons.knife.shotsFired, 2)
+})
+
+test('纸刃右键不瞄准，FOV 与灵敏度保持腰射值', () => {
+  const s = createWeaponState('knife')
+  assert.equal(canAim(s), false)
+  assert.equal(adsFov(s, 75), 75)
+  assert.equal(adsSensitivityScale(s, 75), 1)
+  assert.equal(spreadFor(s, { ads: true, moving: true }), 0)
+  assert.equal(canAim(createWeaponState('smg')), true)
+  assert.equal(canAim(createWeaponState('sniper')), true)
+  assert.equal(damageFor('knife', 'body'), 55)
+  assert.equal(damageFor('knife', 'head'), 90)
+})
+
+test('切刀与切枪保留各自冷却，切换动画结束前不能攻击', () => {
+  const s = createWeaponState('sniper')
+  assert.equal(tryFire(s, press).fired, true)
+  assert.equal(switchWeapon(s, 'knife'), true)
+  assert.equal(s.weapons.sniper.cooldown, 1.2)
+  assert.equal(s.weapons.knife.cooldown, 0)
+  assert.equal(tryFire(s, hold).reason, 'switching')
+  updateWeaponState(s, WEAPONS.knife.switchTime)
+  assert.equal(tryFire(s, hold).fired, true)
+  const knifeCooldown = s.weapons.knife.cooldown
+  assert.equal(switchWeapon(s, 'sniper'), true)
+  assert.equal(s.weapons.knife.cooldown, knifeCooldown)
+  updateWeaponState(s, WEAPONS.sniper.switchTime)
+  assert.equal(s.switchTimer, 0)
+  assert.ok(s.weapons.sniper.cooldown > 0)
+  assert.equal(tryFire(s, press).reason, 'cooldown')
+  assert.ok(Math.abs(s.weapons.knife.cooldown - 0.05) < 1e-9)
+  updateWeaponState(s, 0.421)
+  assert.equal(tryFire(s, press).fired, true)
+  assert.equal(s.weapons.sniper.ammo, 3)
+  assert.equal(s.weapons.knife.ammo, 0)
+})
+
+test('枪械换弹可被切刀取消，重开同时清除纸刃恢复状态', () => {
+  const s = createWeaponState('smg')
+  assert.equal(tryFire(s, press).fired, true)
+  assert.equal(startReload(s), true)
+  assert.equal(switchWeapon(s, 'knife'), true)
+  assert.equal(isReloading(s, 'smg'), false)
+  assert.equal(s.weapons.smg.ammo, 29)
+  updateWeaponState(s, WEAPONS.knife.switchTime)
+  assert.equal(tryFire(s, hold).fired, true)
+  resetWeaponState(s, 'knife')
+  assert.equal(s.current, 'knife')
+  assert.equal(s.weapons.knife.cooldown, 0)
+  assert.equal(s.weapons.knife.shotsFired, 0)
+  assert.equal(s.weapons.knife.ammo, 0)
+  assert.equal(s.switchTimer, 0)
+  assert.equal(s.weapons.smg.ammo, 30)
 })

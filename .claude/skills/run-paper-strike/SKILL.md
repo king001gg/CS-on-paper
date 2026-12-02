@@ -1,6 +1,6 @@
 ---
 name: run-paper-strike
-description: 启动并驱动《纸上交锋 · PAPER STRIKE》这个 Vite + Three.js 网页 3D 射击 Demo —— 起开发服务器，再用仓库自带的 CDP 验收脚本跑通 37 项断言并产出整套截图，必要时再用真实浏览器手打一轮。凡是用户说「启动 / 跑起来 / 开一下 / 看看现在什么效果 / 验收一下 / 截个图 / 改完确认一下」并且指向本仓库，或者改了代码要验证游戏画面与交互是否还正常，都应当使用本技能。不要临场重新摸索启动方式：本仓库自带免依赖的 CDP 验收脚本和一套开发钩子 API，不需要装 Playwright 或任何其它浏览器自动化工具。
+description: 启动并驱动《纸上交锋 · PAPER STRIKE》这个 Vite + Three.js 网页 3D 射击 Demo —— 起开发服务器，再用仓库自带的 CDP 验收脚本跑通 51 项断言并产出整套截图，必要时再用真实浏览器手打一轮。凡是用户说「启动 / 跑起来 / 开一下 / 看看现在什么效果 / 验收一下 / 截个图 / 改完确认一下」并且指向本仓库，或者改了代码要验证游戏画面与交互是否还正常，都应当使用本技能。不要临场重新摸索启动方式：本仓库自带免依赖的 CDP 验收脚本和一套开发钩子 API，不需要装 Playwright 或任何其它浏览器自动化工具。
 ---
 
 # 纸上交锋 · PAPER STRIKE —— 启动与验收
@@ -13,8 +13,8 @@ description: 启动并驱动《纸上交锋 · PAPER STRIKE》这个 Vite + Thre
 | 层 | 手段 | 能证明什么 | 不能证明什么 | 耗时 |
 | :--- | :--- | :--- | :--- | :--- |
 | A. 服务器 | `npm run dev` | 入口能解析 | 几乎什么都不能 | 秒级 |
-| B. 脚本化驱动 | `node tests/browser-qa.js` | 37 项断言：战斗逻辑、HUD、胜负分支、几何、对战模式、离线保证、控制台无错 | 画面好不好看（要看截图）、真鼠标能否通关 | ~2 分钟 |
-| B2. 双实例联机 | `node tests/net-qa.js` | 30 项断言：两个标签页建链、邀请码容错、面板全流程、应战码重复应用 | 跨机器 / 跨防火墙的真实连通性 | ~1 分钟 |
+| B. 脚本化驱动 | `node tests/browser-qa.js` | 56 项断言：战斗、六波/Boss/选卡/结算、暂停冻结、设置持久化、个人记录、离线与错误分支 | 画面好不好看（要看截图）、真鼠标能否通关 | ~2 分钟 |
+| B2. 双实例联机 | `node tests/net-qa.js` | 41 项断言：真实 WebRTC、双方准备、真实 WASD/鼠标、位置/伤害/胜负一致、重开、认输和断线 | 跨机器 / 跨防火墙的真实连通性 | ~2 分钟 |
 | C. 真实浏览器手打 | playwright-cli + 开发钩子 | 真实输入路径、手感、视觉 | 无自动化回归价值 | 分钟级 |
 
 **默认做 A + B**，然后**读 `artifacts/` 里的截图**。
@@ -63,7 +63,7 @@ npm run dev                            # 后台运行
 node tests/browser-qa.js http://127.0.0.1:5173/ artifacts
 ```
 
-**37 项断言** + 16 张截图 + `qa-report.json` 落到 `artifacts/`（已 gitignore，不脏工作区）。
+**56 项断言** + 一组截图 + `qa-report.json` 落到 `artifacts/`（已 gitignore，不脏工作区），以实际报告为准。
 **耗时约 2 分钟**（无头软渲染只有 ~16 FPS，16 张截图要一张张等），别以为卡死了。
 
 实测输出形如（**数字仅供参考，每次跑会有出入，别把差异当回归**）：
@@ -74,7 +74,7 @@ node tests/browser-qa.js http://127.0.0.1:5173/ artifacts
 ✔ 准备页可见
 ✔ 进入游戏状态  "playing"
 ✔ 初始弹药为满弹匣  {"smg":30,"sniper":5}
-✔ 八名敌人就位  8
+✔ 第一波敌人已刷出  {"wave":1,"alive":1,"pending":3}
 ✔ 冲锋枪按住连射会消耗弹药  剩余 11        ← 实测可能是 10 或其它值
 ✔ 狙击枪 4 倍镜生效且枪身隐藏  {"ads":true,"fov":21.7,...}
 ✔ 击杀统计正确  kills=8
@@ -202,7 +202,7 @@ keydown w + sleep + keyup w → [0,0,19] → [0,0,16.48]   正常前进
 ### 开发钩子 API（`window.__PAPER_STRIKE__`，仅 dev 构建）
 
 定义在 `src/main.js` 末尾，被 `import.meta.env.DEV` 包着，**生产构建会被移除**。
-共 **27 个键**，这是确认「交互是否正常」最锋利的工具，`browser-qa.js` 自己也在用：
+共 **36 个键**，这是确认「交互是否正常」最锋利的工具，`browser-qa.js` 自己也在用：
 
 | 方法 | 作用 |
 | :--- | :--- |
@@ -217,19 +217,22 @@ keydown w + sleep + keyup w → [0,0,19] → [0,0,16.48]   正常前进
 | `switchTo(id)` | `'smg'` / `'sniper'` |
 | `fireOnce()` / `setFire(on)` / `setAds(on)` | 不开枪地测射击 / ADS 状态 |
 | `reload()` | 触发换弹 |
-| `killEnemies(n)` | 直接结算 n 个，快速走到胜利分支 |
+| `killEnemies(n)` | 直接结算 n 个当前波敌人；快速清怪，不等同于逐波通关 |
+| `clearWave()` | 清掉当前波全部活敌与待刷队列（会循环清理分裂/召唤物），下一帧由导演推进到休整/胜利 |
+| `throwGrenade()` | 按当前相机朝向投掷墨水瓶，返回是否成功消耗一格 |
+| `pickStamp(i)` / `chooseStamp(id)` | 在波间选卡阶段直接选第 i 张 / 指定印章 |
 | `startDuel()` | **开一局决斗**（空场地 + 一个站着不动的本地陪练）。准备页上已经有「双人对战」走真实路径了，留着它是为了让验收脚本**不必先跑完整套邀请码交换**就能直接起局 |
 | `faceOpponent()` | 视角对准决斗对手；返回 `{dx, dz, dist}`。没有对手时返回 `null` |
 | `showNet()` | 打开「双人对战」面板。**必须走 `netPanel.open()`** —— 只 `ui.showScreen('net')` 会让面板停在上一次的状态上 |
 | `netPanel` | 面板对象本体：`{ open, close, transport, isLinked, dispose }`。**`isLinked` 是判断「链是否真的通了」的唯一入口**，比看屏上的文字可靠 |
 | `start()` / `setState(s)` / `press(code, down)` / `look(yaw, pitch)` | 底层状态注入（`look` 是**写**视角，读视角用 `player.yaw`） |
 
-`snapshot()` 返回 20 个字段：
+`snapshot()` 返回 31 个字段：
 
 ```
 state, mode, compatMode, health, ammo{smg,sniper}, current, enemiesAlive, kills, shots, hits,
 time, reloading, playerPos, enemyStates[], opponent|null, fov, ads, weaponVisible,
-drawCalls, triangles
+drawCalls, triangles, wave, totalWaves, wavePhase, waveLabel, enemiesPending, score, combo, stamps[], intermissionCards[], grenades{charges,max,recharge}, boss|null
 ```
 
 `mode` 是 `'solo'` / `'duel'`；决斗时 `enemyStates` 恒为 `[]`、`opponent` 为
@@ -281,7 +284,7 @@ playwright-cli eval "window.__PAPER_STRIKE__.player.yaw.toFixed(4)"   # 转鼠�
 `hits` 低是**瞄准与遮挡**问题（纸板敌人会移动、掩体多），**与输入路径无关**。
 排查输入相关改动时不要被这个数字带偏。
 
-仍然成立的边界：`browser-qa.js` 用钩子直接设位置、直接结算胜负，它的 37 项断言
+仍然成立的边界：`browser-qa.js` 用钩子直接设位置、直接结算胜负，它的 51 项断言
 **不等同于完整清场一次**；「真鼠标从头到尾打通关」没有被自动化覆盖，别在报告里说成已验证。
 决斗那几条同理 —— 它们走的是 `startDuel()` 钩子，**不等于两人各坐一台电脑真打一局**。
 
@@ -303,7 +306,7 @@ playwright-cli eval "window.__PAPER_STRIKE__.player.yaw.toFixed(4)"   # 转鼠�
 - **验收日志尾部的 `error: THREE.WebGLRenderer: Error creating WebGL context.` 是预期的**，
   来自最后一项故意禁用 WebGL 的负向测试，不是回归。
 - **无头软件渲染约 16 FPS**（历史数据 8–10 FPS），是 SwiftShader 软渲染的锅，别据此下性能结论。
-- **暂停不是绝对静止**：暂停挡掉玩家操作与伤害结算，但敌人 AI 的完整冻结有已知状态传递边界。
+- **暂停按模式区分**：单人冻结敌人、波次、弹药与计时；在线菜单只释放本人的操作，房主模拟和对手仍继续。
 - **两个 CDP 脚本用的是不同端口**（`browser-qa` 9444 / `net-qa` 9445），**可以同时跑**。
   但别把两条命令写在同一个终端前后台里 —— 各开一个终端。
 - **`net-qa.js` 必须带 `--disable-features=WebRtcHideLocalIpsWithMdns`**，脚本自己会加。

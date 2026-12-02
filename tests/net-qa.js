@@ -61,6 +61,9 @@ const child = spawn(browser, [
   '--no-first-run',
   '--no-default-browser-check',
   '--disable-extensions',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-backgrounding-occluded-windows',
   '--hide-scrollbars',
   // ⚠️ 这一条是 headless 下 WebRTC 能连上的关键，也是本脚本与 browser-qa 唯一有意义的差异。
   // Chrome 默认把 host candidate 里的局域网 IP 换成随机的 .local 域名（mDNS 混淆，防指纹追踪）。
@@ -144,7 +147,7 @@ class Tab {
     const deadline = Date.now() + timeoutMs
     let last
     while (Date.now() < deadline) {
-      try { last = await this.evaluate(expr) } catch (e) { last = 'ERR ' + e.message }
+      try { last = await this.evaluate(expr) } catch (e) { this.lastWaitError = e.message; last = false }
       if (last) return last
       await sleep(interval)
     }
@@ -186,6 +189,7 @@ async function openTab(label) {
   await tab.send('Page.enable')
   await tab.send('Network.enable')
   await tab.send('Log.enable')
+  await tab.send('Emulation.setFocusEmulationEnabled', { enabled: true })
   return tab
 }
 
@@ -379,6 +383,7 @@ try {
     t.evaluate(`(() => { const s = document.querySelector('#net .net-step[data-step="${step}"]'); return !!s && !s.classList.contains('hidden') })()`)
 
   await click(a, 'btn-net')
+  await b.evaluate('document.querySelector(".loadout-card[data-weapon=sniper]").click(); true')
   await click(b, 'btn-net')
   await sleep(300)
   check('两个标签页都能从准备页打开对战面板', await stepShown(a, 'role') && await stepShown(b, 'role'))
@@ -452,15 +457,72 @@ try {
       return true
     })()`)
     await sleep(900)
-    const panelGot = await b.evaluate('(window.__live || []).map(m => m.t + ":" + m.n).join(",")')
+    const panelGot = await b.evaluate('(window.__live || []).filter(m => m.n === "panel").map(m => m.t + ":" + m.n).join(",")')
     check('面板建立的那条连接真的能传数据', liveMsgs && panelGot === 'hello:panel', panelGot)
 
-    // 点「进入决斗场地」应该真的进决斗
+    // 必须双方准备后才同时入场，不能先进入一个伪造的本地陪练场。
     await click(a, 'btn-net-start')
-    await sleep(1800)
-    const inDuel = await a.evaluate('JSON.stringify({ s: window.__PAPER_STRIKE__.state(), m: window.__PAPER_STRIKE__.snapshot().mode })')
-    check('房主可以直接从面板进入决斗场地', inDuel === '{"s":"playing","m":"duel"}', inDuel)
+    check('仅房主准备时仍等待挑战者', (await a.evaluate('window.__PAPER_STRIKE__.state()')) === 'menu' &&
+      (await a.evaluate('document.getElementById("btn-net-start").disabled')) === true)
+    await click(b, 'btn-net-start')
+    const startedA = await a.waitFor('window.__PAPER_STRIKE__.networkSession.phase === "playing"', 30000)
+    const startedB = await b.waitFor('window.__PAPER_STRIKE__.networkSession.phase === "playing"', 30000)
+    check('双方准备后同时进入真实决斗', !!(startedA && startedB) &&
+      (await a.evaluate('window.__PAPER_STRIKE__.snapshot().mode')) === 'duel' &&
+      (await b.evaluate('window.__PAPER_STRIKE__.snapshot().mode')) === 'duel')
+    check('双方出生点不同且看到真实对手', (await a.evaluate('window.__PAPER_STRIKE__.snapshot().opponent.name')) === '挑战者' &&
+      (await b.evaluate('window.__PAPER_STRIKE__.snapshot().opponent.name')) === '房主')
+    check('对战 HUD 隐藏单人专用手雷与得分', await a.evaluate('Array.from(document.querySelectorAll(".solo-hud")).every(el=>el.classList.contains("hidden"))'))
+    const gBefore = await b.evaluate('window.__PAPER_STRIKE__.networkSession.local.position.toArray()')
+    await b.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 })
+    const moved = await b.waitFor(`(() => { const p=window.__PAPER_STRIKE__.networkSession.local.position; const start=${JSON.stringify(gBefore)}; return Math.hypot(p.x-start[0],p.z-start[2])>1 })()`, 20000)
+    await b.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 })
+    check('挑战者真实 WASD 输入同步到房主', !!moved)
+    const samePosition = await b.waitFor('window.__PAPER_STRIKE__.networkSession.local.velocity.length() < 0.1', 10000)
+    const hostSees = await a.evaluate('window.__PAPER_STRIKE__.networkSession.opponent.position.toArray()')
+    const guestIs = await b.evaluate('window.__PAPER_STRIKE__.networkSession.local.position.toArray()')
+    check('双端停止移动后位置收敛', samePosition && Math.hypot(hostSees[0]-guestIs[0],hostSees[2]-guestIs[2])<0.3,
+      JSON.stringify({ hostSees, guestIs }))
     await a.screenshot('net-06-panel-duel')
+    await b.screenshot('net-07-guest-duel')
+
+    // 只布置可复现的无遮挡站位；开火走真实鼠标事件，伤害必须由房主结算。
+    await a.evaluate(`(() => {
+      const s=window.__PAPER_STRIKE__.networkSession;
+      s.players.host.reset({x:-19,z:0,yaw:Math.PI});
+      s.players.guest.reset({x:-19,z:6,yaw:0});
+      s.send('snapshot',{snapshot:s.snapshot()}); return true;
+    })()`)
+    await b.evaluate(`window.__PAPER_STRIKE__.look(0, Math.atan2(0.79-1.68,6)); true`)
+    await a.waitFor('Math.abs(window.__PAPER_STRIKE__.networkSession.opponent.pitch-Math.atan2(0.79-1.68,6))<0.01', 10000)
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 640, y: 400, button: 'right', buttons: 2, clickCount: 1 })
+    await b.waitFor('window.__PAPER_STRIKE__.snapshot().ads', 10000)
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 640, y: 400, button: 'left', buttons: 3, clickCount: 1 })
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 640, y: 400, button: 'left', buttons: 2, clickCount: 1 })
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 640, y: 400, button: 'right', buttons: 0, clickCount: 1 })
+    const endedA = await a.waitFor('window.__PAPER_STRIKE__.networkSession.phase === "ended"', 20000)
+    const endedB = await b.waitFor('window.__PAPER_STRIKE__.networkSession.phase === "ended"', 20000)
+    const resultA = await a.evaluate('({state:window.__PAPER_STRIKE__.state(),hp:window.__PAPER_STRIKE__.player.health,winner:window.__PAPER_STRIKE__.networkSession.winner})')
+    const resultB = await b.evaluate('({state:window.__PAPER_STRIKE__.state(),hp:window.__PAPER_STRIKE__.networkSession.opponent.health,winner:window.__PAPER_STRIKE__.networkSession.winner})')
+    check('真实鼠标开火由房主判定伤害，双端胜负一致', endedA && endedB && resultA.state === 'defeat' &&
+      resultB.state === 'victory' && resultA.hp === 0 && resultB.hp === 0 && resultA.winner === resultB.winner,
+      JSON.stringify({ resultA, resultB }))
+    await b.screenshot('net-08-authoritative-victory')
+
+    await click(a, 'btn-again')
+    check('一方重开不会擅自重置另一方', (await a.evaluate('window.__PAPER_STRIKE__.networkSession.round')) === 1 &&
+      (await b.evaluate('window.__PAPER_STRIKE__.networkSession.phase')) === 'ended')
+    await click(b, 'btn-again')
+    const rematch = await a.waitFor('window.__PAPER_STRIKE__.networkSession.round === 2 && window.__PAPER_STRIKE__.networkSession.phase === "playing"', 30000)
+    await b.waitFor('window.__PAPER_STRIKE__.networkSession.round === 2 && window.__PAPER_STRIKE__.networkSession.phase === "playing"', 30000)
+    check('双方确认后新回合满血重开', !!rematch &&
+      (await a.evaluate('window.__PAPER_STRIKE__.player.health')) === 100 &&
+      (await b.evaluate('window.__PAPER_STRIKE__.player.health')) === 100)
+    await click(a, 'btn-pause')
+    check('在线暂停菜单说明对局继续', (await a.evaluate('document.querySelector("#pause .dialog-sub").textContent')).includes('对战仍在继续'))
+    await click(a, 'btn-restart')
+    const forfeited = await b.waitFor('window.__PAPER_STRIKE__.state() === "victory"', 10000)
+    check('认输同时结算双方回合', !!forfeited && (await a.evaluate('window.__PAPER_STRIKE__.state()')) === 'defeat')
   }
 
   // 退回准备页必须把连接也断掉 —— 留着 PeerConnection 会继续持有网络探测
@@ -469,6 +531,11 @@ try {
   const closedAfterBack = await b.evaluate('window.__PAPER_STRIKE__.netPanel.transport')
   check('退回准备页会把连接一起断掉', closedAfterBack === null,
     closedAfterBack === null ? '连接已释放' : '仍然持有 transport')
+  if (linkedA && linkedB) {
+    await a.waitFor('window.__PAPER_STRIKE__.networkSession.closed', 10000)
+    check('对手退出后显示断线说明且阻止假重开', (await a.evaluate('document.getElementById("result-title").textContent')) === '连接已断开' &&
+      (await a.evaluate('document.getElementById("btn-again").disabled')) === true)
+  }
 
   // ---- 4. 全程没有跨源请求 ----
   const ext = [...a.externalRequests, ...b.externalRequests]

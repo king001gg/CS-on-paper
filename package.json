@@ -4,9 +4,9 @@
   "repository": { "type": "git", "url": "https://github.com/king001gg/CS-on-paper.git" },
   "homepage": "https://king001gg.github.io/CS-on-paper/",
   "bugs": { "url": "https://github.com/king001gg/CS-on-paper/issues" },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "纸上交锋 · PAPER STRIKE —— 粗糙手绘草图风格的 3D 第一人称射击 Demo（Three.js + Vite）",
+  "description": "纸上交锋 · PAPER STRIKE —— 六波墨浪生存与真实局域网 1v1 的手绘 3D 射击游戏（Three.js + Vite）",
   "scripts": {
     "dev": "vite",
     "dev:lan": "vite --host",

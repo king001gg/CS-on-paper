@@ -72,9 +72,9 @@ export class Match {
    * 唯一的伤害结算入口。两种角色都提供同形的 takeDamage，
    * 所以这里不需要按类型分支 —— 这正是第 1 期统一伤害接口的目的。
    */
-  damage(target, amount, part = 'body') {
+  damage(target, amount, part = 'body', opts = null) {
     if (!target || typeof target.takeDamage !== 'function') return { died: false, damage: 0, part }
-    return target.takeDamage(amount, part)
+    return target.takeDamage(amount, part, opts)
   }
 
   /**

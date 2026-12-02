@@ -1,28 +1,55 @@
 // 纸上交锋 · PAPER STRIKE
-// 手绘草图风格的 Canvas 2D 基础工具：固定随机种子 + 粗糙线条 / 涂色 / 排线。
+// Canvas 2D 基础工具：固定随机种子 + 墨线 / 水彩晕染 / 飞溅 / 排线。
+// 视觉语言参考 INKWAVE：深墨底、饱和的橙与电光蓝、湿润高光、粗白描边。
 // 所有抖动都来自固定种子，保证同一张贴图每次运行都完全一致（不会逐帧闪动）。
 
 export const PALETTE = {
-  ink: '#293331',
-  cream: '#F3E5C4',
-  sand: '#DBCAA6',
-  orange: '#CF7352',
-  teal: '#659A99',
-  blue: '#91B6BC',
-  yellow: '#F4BD55',
-  dark: '#394B4B',
-  warmWhite: '#FFF4D8',
-  sky: '#B9D6DD',
-  fog: '#C4DADD',
-  uiAccent: '#E66B43',
-  uiText: '#263D39',
-  paper: '#F5F1E8',
-  skin: '#F6D6A5',
-  shirtOrange: '#D56A45',
-  shirtBlue: '#659DAE',
-  shirtYellow: '#F0BF55',
-  hatTeal: '#73A29A',
-  blush: '#E9A08A'
+  // —— 结构色：轮廓、暗部、纸张 ——
+  ink: '#100d1b',
+  dark: '#241d38',
+  cream: '#f3e6d0',
+  warmWhite: '#fff4e2',
+  paper: '#f4ebdc',
+  // —— 黄昏街区的主色 ——
+  sand: '#6f6787',
+  orange: '#ff7a45',
+  teal: '#2fc4b2',
+  blue: '#4b6bff',
+  yellow: '#ffd15c',
+  // —— 天空与空气 ——
+  sky: '#332b52',
+  fog: '#7d6f96',
+  sun: '#ffd9a3',
+  sunDeep: '#ff9d5c',
+  // —— 界面 ——
+  uiAccent: '#ff8a14',
+  uiAccentDeep: '#6a3a12',
+  uiBlue: '#2f5bff',
+  uiBlueDeep: '#1d2766',
+  uiText: '#15121c',
+  uiMuted: '#c3bdd6',
+  uiPanel: '#1f1a2c',
+  uiPanelDeep: '#15121c',
+  danger: '#ff3d5e',
+  aqua: '#8ff5e4',
+  pink: '#ff6f9e',
+  violet: '#8a6bff',
+  // —— 纸板小豆人 ——
+  skin: '#f6c99f',
+  shirtOrange: '#ff7a45',
+  shirtBlue: '#5b7cff',
+  shirtYellow: '#ffd15c',
+  hatTeal: '#1fb8a8',
+  blush: '#ff8f9e'
+}
+
+/** 展示字体：有 Titan One 就用，没有就退到系统里最粗的拉丁/中文黑体 */
+export const DISPLAY_FONT = '"Titan One", "Arial Black", "Segoe UI Black", "Microsoft YaHei", "PingFang SC", "Heiti SC", sans-serif'
+export const BODY_FONT = '"Rubik", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif'
+
+/** Canvas 的 font 简写。中文会落到雅黑/苹方，靠描边和投影补足「厚」的感觉。 */
+export function displayFont(size, weight = 900) {
+  return `${weight} ${size}px ${DISPLAY_FONT}`
 }
 
 /** 固定种子随机数（mulberry32） */
@@ -191,7 +218,94 @@ export function hatch(ctx, x, y, w, h, o = {}) {
   ctx.restore()
 }
 
-/** 纸张颗粒 / 铅笔杂点 */
+/**
+ * 水彩晕染：几层半透明椭圆叠出「颜料在纸里散开」的边缘。
+ * 比纯色块多一圈略深的边，远看是湿润的，近看有颗粒。
+ */
+export function watercolorWash(ctx, x, y, rx, ry, color, rng, o = {}) {
+  const layers = o.layers ?? 4
+  const alpha = o.alpha ?? 0.16
+  ctx.save()
+  ctx.fillStyle = color
+  for (let i = 0; i < layers; i++) {
+    const s = 1 - i * (o.shrink ?? 0.16)
+    ctx.globalAlpha = alpha * (1 - i / (layers + 1))
+    ctx.beginPath()
+    ctx.ellipse(
+      x + rand(rng, -rx * 0.08, rx * 0.08),
+      y + rand(rng, -ry * 0.08, ry * 0.08),
+      rx * s * rand(rng, 0.9, 1.1),
+      ry * s * rand(rng, 0.9, 1.1),
+      rand(rng, 0, Math.PI),
+      0,
+      Math.PI * 2
+    )
+    ctx.fill()
+  }
+  // 颜料沉积：边缘一圈更深
+  ctx.globalAlpha = (o.edgeAlpha ?? 0.12)
+  ctx.strokeStyle = color
+  ctx.lineWidth = Math.max(1, rx * 0.035)
+  ctx.beginPath()
+  ctx.ellipse(x, y, rx * 1.01, ry * 1.01, 0, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.restore()
+}
+
+/** 墨滴 / 颜料飞溅：不规则核心 + 卫星点 + 可选的下淌墨线 */
+export function inkSplat(ctx, x, y, r, o = {}) {
+  const rng = o.rng || makeRng(57)
+  const color = o.color || PALETTE.ink
+  const arms = o.arms ?? 9
+  const wobble = o.wobble ?? 0.34
+  ctx.save()
+  ctx.fillStyle = color
+  ctx.globalAlpha = o.alpha ?? 1
+  // 核心：每个采样点的半径独立抖动，形成爪状边缘
+  ctx.beginPath()
+  for (let i = 0; i <= arms * 3; i++) {
+    const a = (i / (arms * 3)) * Math.PI * 2
+    const spike = i % 3 === 0 ? rand(rng, 1.05, 1 + wobble) : rand(rng, 0.82, 1.02)
+    const rr = r * spike
+    const px = x + Math.cos(a) * rr
+    const py = y + Math.sin(a) * rr
+    if (i === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  }
+  ctx.closePath()
+  ctx.fill()
+  // 卫星墨点
+  const drops = o.drops ?? 7
+  for (let i = 0; i < drops; i++) {
+    const a = rand(rng, 0, Math.PI * 2)
+    const d = r * rand(rng, 1.18, o.spread ?? 2.5)
+    const dr = r * rand(rng, 0.05, 0.2)
+    ctx.beginPath()
+    ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d * rand(rng, 0.7, 1.1), dr, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  // 下淌的墨痕
+  if (o.drip) {
+    const n = o.dripCount ?? 2
+    for (let i = 0; i < n; i++) {
+      const dx = x + rand(rng, -r * 0.6, r * 0.6)
+      const len = r * rand(rng, 0.35, 1.1)
+      const w = r * rand(rng, 0.06, 0.16)
+      ctx.beginPath()
+      ctx.moveTo(dx - w, y)
+      ctx.quadraticCurveTo(dx - w * 0.2, y + len * 0.7, dx, y + len)
+      ctx.quadraticCurveTo(dx + w * 0.2, y + len * 0.7, dx + w, y)
+      ctx.closePath()
+      ctx.fill()
+      ctx.beginPath()
+      ctx.arc(dx, y + len, w * 0.8, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  ctx.restore()
+}
+
+/** 墨点颗粒 / 纤维：替代原来的纸张颗粒，更接近湿墨飞白 */
 export function paperGrain(ctx, w, h, o = {}) {
   const rng = o.rng || makeRng(31)
   const count = o.count ?? Math.round((w * h) / 420)
@@ -199,23 +313,23 @@ export function paperGrain(ctx, w, h, o = {}) {
   for (let i = 0; i < count; i++) {
     const x = rng() * w
     const y = rng() * h
-    const r = rand(rng, 0.5, o.max ?? 1.6)
-    ctx.globalAlpha = rand(rng, 0.03, 0.13)
-    ctx.fillStyle = rng() < 0.6 ? PALETTE.ink : '#ffffff'
+    const r = rand(rng, 0.4, o.max ?? 1.6)
+    ctx.globalAlpha = rand(rng, 0.04, 0.16)
+    ctx.fillStyle = rng() < 0.64 ? PALETTE.ink : '#ffffff'
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fill()
   }
-  // 少量纸纤维
-  for (let i = 0; i < count / 22; i++) {
+  // 短促的笔触 / 纤维
+  for (let i = 0; i < count / 26; i++) {
     const x = rng() * w
     const y = rng() * h
-    ctx.globalAlpha = rand(rng, 0.04, 0.1)
-    ctx.strokeStyle = PALETTE.ink
-    ctx.lineWidth = 0.8
+    ctx.globalAlpha = rand(rng, 0.04, 0.11)
+    ctx.strokeStyle = rng() < 0.7 ? PALETTE.ink : '#ffffff'
+    ctx.lineWidth = rand(rng, 0.5, 1.1)
     ctx.beginPath()
     ctx.moveTo(x, y)
-    ctx.lineTo(x + rand(rng, -16, 16), y + rand(rng, -5, 5))
+    ctx.lineTo(x + rand(rng, -14, 14), y + rand(rng, -4, 4))
     ctx.stroke()
   }
   ctx.restore()
@@ -225,7 +339,7 @@ export function paperGrain(ctx, w, h, o = {}) {
 export function handText(ctx, text, x, y, o = {}) {
   const rng = o.rng || makeRng(41)
   ctx.save()
-  ctx.font = o.font || 'bold 34px "Comic Sans MS", "Microsoft YaHei", KaiTi, sans-serif'
+  ctx.font = o.font || displayFont(34)
   ctx.textAlign = o.align || 'center'
   ctx.textBaseline = o.baseline || 'middle'
   if (o.rotate) {
@@ -233,11 +347,18 @@ export function handText(ctx, text, x, y, o = {}) {
     ctx.rotate(o.rotate)
     ctx.translate(-x, -y)
   }
+  // 硬投影：粗体字下方一条实色偏移，和 INKWAVE 的 display type 同一路数
+  if (o.shadow !== false) {
+    ctx.globalAlpha = o.shadowAlpha ?? 0.55
+    ctx.fillStyle = o.shadowColor || PALETTE.ink
+    ctx.fillText(text, x, y + (o.shadowOffset ?? 4))
+    ctx.globalAlpha = 1
+  }
   if (o.outline !== false) {
-    ctx.lineWidth = o.outlineWidth ?? 6
+    ctx.lineWidth = o.outlineWidth ?? 8
     ctx.strokeStyle = o.outlineColor || PALETTE.ink
     ctx.lineJoin = 'round'
-    ctx.strokeText(text, x + rand(rng, -0.7, 0.7), y + rand(rng, -0.7, 0.7))
+    ctx.strokeText(text, x + rand(rng, -0.6, 0.6), y + rand(rng, -0.6, 0.6))
   }
   ctx.fillStyle = o.color || PALETTE.warmWhite
   ctx.fillText(text, x, y)

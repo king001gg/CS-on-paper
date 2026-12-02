@@ -5,6 +5,7 @@
 // 模型与命中盒同源，就不会出现「看着打中了却穿过去」。
 import * as THREE from 'three'
 import { createEnemyModel, animateBeanRig, ENEMY_CONFIG } from './enemies.js'
+import { buildPaperBladeModel } from './weapons.js'
 
 /** 远端玩家的可视体。本质上就是 createEnemyModel，单独导出是为了让调用点自解释。 */
 export function createPlayerRig(variant = 0, styleIndex = 0) {
@@ -29,8 +30,7 @@ function shortestAngle(from, to) {
  * 远端玩家在网络里的化身。
  *
  * applyState 收到的是主机快照里的权威状态，本类只负责「摆到画面上」。
- * 第 1 期没有任何网络代码调用它 —— 先把它写出来并测好，第 3 期只管接数据。
- * M3b 的插值会改成基于快照缓冲的时间插值，届时只需替换 _approach 这一处。
+ * 主循环从 DuelSession 取权威状态，本类把远端化身平滑摆到画面上。
  */
 export class PlayerAvatar {
   constructor(scene, { id, variant = 0, styleIndex = 0, name = '', headless = false } = {}) {
@@ -40,6 +40,16 @@ export class PlayerAvatar {
     // headless 供 node 单测用：createEnemyModel 要画布贴图，跑不了无头环境。
     // 插值、收角、死亡这些逻辑与模型无关，值得单独测。
     this.model = headless ? null : createPlayerRig(variant, styleIndex)
+    this.weapon = headless ? null : buildPaperBladeModel()
+    this.weaponId = 'smg'
+    this.swingTimer = 0
+    if (this.model && this.weapon) {
+      this.weapon.scale.setScalar(0.72)
+      this.weapon.position.set(0.42, 0.82, -0.26)
+      this.weapon.rotation.z = 0.45
+      this.model.group.add(this.weapon)
+      this.weapon.visible = false
+    }
     // 动画状态。形状与 Enemy 对齐，好让 animateBeanRig 原样复用
     this.state = {
       position: new THREE.Vector3(),
@@ -56,7 +66,7 @@ export class PlayerAvatar {
     this.maxHealth = 100
     this.alive = true
     this.lastSpeed = 0
-    this.lerpRate = 14   // 越大越跟手；M3b 换成快照缓冲插值后此值作废
+    this.lerpRate = 14   // 指数趋近速率，兼顾局域网延迟和低帧率。
     if (this.scene && this.model) this.scene.add(this.model.group)
   }
 
@@ -67,6 +77,7 @@ export class PlayerAvatar {
     this.target.z = s.z
     this.target.yaw = s.yaw ?? 0
     this.target.pitch = s.pitch ?? 0
+    if (typeof s.weapon === 'string') this.weaponId = s.weapon
     if (typeof s.hp === 'number') this.health = s.hp
     if (typeof s.maxHp === 'number') this.maxHealth = s.maxHp
     if (dt <= 0) this.snap()
@@ -122,9 +133,22 @@ export class PlayerAvatar {
       return
     }
     this.state.stateTime += dt
+    if (this.swingTimer > 0) this.swingTimer = Math.max(0, this.swingTimer - dt)
     this._approach(dt)
     animateBeanRig(this.model, dt, this.state, this.lastSpeed, () => this.sync())
     this.headGroupPitch()
+    if (this.weapon) {
+      this.weapon.visible = this.weaponId === 'knife'
+      this.model.gun.visible = this.weaponId !== 'knife'
+      const swing = this.swingTimer > 0 ? Math.sin((1 - this.swingTimer / 0.4) * Math.PI) : 0
+      this.weapon.rotation.z = 0.45 - swing * 2.1
+      this.weapon.rotation.x = swing * 0.42
+    }
+  }
+
+  swing() {
+    this.swingTimer = 0.4
+    return this
   }
 
   /**
@@ -181,6 +205,7 @@ export class PlayerAvatar {
    */
   dispose() {
     if (this.scene && this.model) this.scene.remove(this.model.group)
+    this.weapon = null
     this.model = null
   }
 }
